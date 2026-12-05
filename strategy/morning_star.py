@@ -25,7 +25,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from strategy.base_strategy import BaseStrategy
-from utils.technical import calculate_daily_return
 from utils.market_cap import to_yi  # 市值统一口径：元 → 亿元，未知返回 None
 
 
@@ -62,22 +61,38 @@ class MorningStarStrategy(BaseStrategy):
         # 计算K线方向（1=阳线，-1=阴线）
         result['candle_direction'] = (result['close'] > result['open']).astype(int) * 2 - 1
 
-        # 计算成交量比例
-        result['volume_ratio'] = result['volume'] / result['volume'].shift(1)
+        # 成交量比例与 5 日均线
+        #
+        # ⚠️ rolling 和 shift 都是「向后看」的算子：位置 i 的窗口是 [i-k+1, i]。
+        # 本策略的数据是倒序（idx0=最新，见 select_stocks 里的 iloc[0:3]），
+        # 在倒序上直接算，位置 0 前面没有数据，结果必然是 NaN：
+        #   - ma5 为 NaN  → _is_morning_star_pattern 里 pd.isna(ma5) 恒真
+        #     → 「收盘价突破 5 日线」永不成立 → 该策略永远不出信号；
+        #   - volume_ratio 为 NaN → 信号里的量比显示为 nan。
+        # 故先按时间正序计算，再按位置翻回，保持返回顺序与入参一致。
+        # 用 to_numpy() 赋值而非带索引的 Series：倒序视图的索引标签也是反的，
+        # 直接赋值会按标签对齐而错位。
+        descending = True
+        if len(result) >= 2:
+            try:
+                descending = str(result['date'].iloc[0]) >= str(result['date'].iloc[-1])
+            except (KeyError, IndexError):
+                descending = True
 
-        # 计算5日均线
-        # 注：此处 df 为倒序（idx0=最新），rolling 在位置 0 的窗口恰好是
-        # 「今日 + 前 4 个交易日」，结果就是当日 MA5，无需先反转；
-        # 只有最早的 4 行因窗口不足为 NaN，而本策略只读 iloc[0:3]，不受影响。
-        # 若改成「先 sort 正序再按 date 映射回来」，会引入日期 dtype/重复日
-        # 的哈希对齐风险，反而可能让 ma5 整体变 NaN —— 不要那样改。
-        result['ma5'] = result['close'].rolling(window=5).mean()
+        if descending:
+            chron_close = result['close'].iloc[::-1]
+            chron_volume = result['volume'].iloc[::-1]
+            result['ma5'] = chron_close.rolling(window=5).mean().iloc[::-1].to_numpy()
+            result['volume_ratio'] = (chron_volume / chron_volume.shift(1)).iloc[::-1].to_numpy()
+        else:
+            result['ma5'] = result['close'].rolling(window=5).mean().to_numpy()
+            result['volume_ratio'] = (result['volume'] / result['volume'].shift(1)).to_numpy()
 
         # 填充缺失值
         # 注意：进入本函数的 df 是**倒序**（idx0=最新，见 select_stocks 里的 iloc[0:3]），
         # 所以 ffill() 的方向是「用更新的一行去填更早的一行」，属于未来数据。
-        # 之所以保留：本策略只读最新 3 行，这几行的指标都能直接算出（仅最早的 4 行
-        # ma5 为 NaN），填充不影响判定结果；但不要据此认为 ffill 在这里是安全的，
+        # 之所以保留：本策略只读最新 3 行，而这几行的指标都能直接算出（NaN 只出现在
+        # 最早的 4 行，即尾部），填充不影响判定结果；但不要据此认为 ffill 在这里是安全的，
         # 也不要改成 bfill（倒序下 bfill 才是「用历史填未来」，可正序调用时又反过来）。
         result = result.ffill()
 

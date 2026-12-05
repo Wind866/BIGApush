@@ -11,9 +11,7 @@
 - 金蜘蛛：A、B、C三点汇聚于同一天（ac_interval=0）
 """
 import pandas as pd
-import numpy as np
-from typing import Dict, List, Optional, Tuple
-from datetime import datetime
+from typing import Optional, Tuple
 
 from strategy.base_strategy import BaseStrategy
 

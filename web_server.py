@@ -1893,7 +1893,14 @@ def save_strategy_params(name):
                     param_type = type(param_value)
             
             try:
-                if param_type == int:
+                if param_type == bool:
+                    # 布尔开关：面板统一用文本框提交，收到的是 "true"/"false" 字符串。
+                    # 原实现落到 else 直接存字符串，而 "false" 在 Python 里是真值，
+                    # 策略里的 if self.params.get(flag, True) 永远成立 —— 开关关不掉。
+                    existing_params[param_name] = str(param_value).strip().lower() in (
+                        'true', '1', 'yes', 'on', '是'
+                    )
+                elif param_type == int:
                     existing_params[param_name] = int(param_value)
                 elif param_type == float:
                     existing_params[param_name] = float(param_value)

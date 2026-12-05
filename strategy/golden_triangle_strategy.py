@@ -93,15 +93,34 @@ class GoldenTriangleStrategy(BaseStrategy):
         return criteria
 
     def quick_filter(self, df):
-        """快速过滤：仅检查数据量是否足够（已去除涨幅过滤）"""
+        """快速过滤：数据量 + 当日涨幅预筛
+
+        预筛的等价性：`_find_cross_points` 里 c_idx 恒等于 latest_idx（选股日），
+        所以「当日涨幅 >= c_cross_min_gain」与正式条件里的 C 点涨幅检查是同一个
+        判定，放在这里只为省掉对不满足股票的指标计算，不会误杀。
+        ⚠️ 若将来允许 C 点落在历史某日，这里必须同步改，否则会错杀。
+        """
         if df is None or df.empty:
             return False
-        
+
         # 数据量检查
         min_length = max(int(self.params['super_long_period']), 60)
         if len(df) < min_length:
             return False
-        
+
+        # 当日涨幅预筛（兼容正序/倒序两种入参）
+        min_gain = float(self.params.get('c_cross_min_gain', 0.01))
+        if len(df) >= 2:
+            if str(df['date'].iloc[0]) > str(df['date'].iloc[1]):
+                latest, prev_close = df.iloc[0], df.iloc[1]['close']
+            else:
+                latest, prev_close = df.iloc[-1], df.iloc[-2]['close']
+
+            if prev_close > 0:
+                today_gain = (latest['close'] - prev_close) / prev_close
+                if today_gain < min_gain:
+                    return False
+
         return True
 
     def select_stocks(self, df, stock_name='') -> list:

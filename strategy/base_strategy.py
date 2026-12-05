@@ -2,6 +2,8 @@
 策略基类定义
 """
 from abc import ABC, abstractmethod
+import inspect
+
 import pandas as pd
 
 
@@ -157,9 +159,11 @@ class BaseStrategy(ABC):
         :return: 选股信号列表
         """
         # 统一规范化排序：策略内部（_is_suspended/_near_run/_check_low_env/状态机）均假设
-        # "倒序、最新在前"（idx0=最新）。前端 web_server 经 read_all_stocks_kline 传入升序数据，
-        # 若此处不反转，_is_suspended 会把最新日期误判为最早日期而误杀全部股票（导致 0 命中）。
-        # 命令行路径传入的为降序，此反转对其为 no-op，不影响原有行为。
+        # "倒序、最新在前"（idx0=最新）。
+        # 现状：main.py 经 db_manager.read_stocks_batch（ORDER BY date DESC）与
+        # strategy_registry 的旁路调用传入的也都是倒序，故此处对现有调用方是 no-op；
+        # 保留它是为了兜住「外部把 run_selection / select_stocks 当公共 API 用、
+        # 传了升序」的情况 —— 那时 idx0 会变成最早一天，停牌判定与"向前查找"全部反过来。
         if len(df) >= 2 and str(df['date'].iloc[0]) < str(df['date'].iloc[-1]):
             df = df.iloc[::-1].reset_index(drop=True)
 
@@ -192,20 +196,20 @@ class BaseStrategy(ABC):
         # 透传 selection_date 给选股核心：仅当子类的 select_stocks 声明了该参数，
         # 避免破坏未使用 selection_date 的其他策略。个别策略据此按 selection_date
         # 取数，不再依赖"DataFrame 降序首行即选股日"的隐式假设。
+        # 注意：try 只包住「取签名」这一步。若连调用一起包，子类内部抛出的
+        # TypeError 会被吞掉并导致策略被重跑一遍（kwargs 版失败 → 无 kwargs 版），
+        # 既掩盖真实异常，又让单只股票耗时翻倍。
+        select_kwargs = {}
         try:
-            import inspect
             sig_params = inspect.signature(self.select_stocks).parameters
-            # 构建 select_stocks 的可选参数（仅当子类声明了对应参数时才传入）
-            select_kwargs = {}
             if 'selection_date' in sig_params:
                 select_kwargs['selection_date'] = selection_date
             if 'stock_code' in sig_params:
                 select_kwargs['stock_code'] = stock_code
-            if select_kwargs:
-                return self.select_stocks(df, stock_name, **select_kwargs)
         except (ValueError, TypeError):
-            pass
-        return self.select_stocks(df, stock_name)
+            select_kwargs = {}
+
+        return self.select_stocks(df, stock_name, **select_kwargs)
     
     def analyze_stock(self, stock_code, stock_name, df, selection_date=None):
         """

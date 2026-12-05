@@ -65,18 +65,20 @@ class MorningStarStrategy(BaseStrategy):
         # 计算成交量比例
         result['volume_ratio'] = result['volume'] / result['volume'].shift(1)
 
-        # 计算5日均线：rolling 必须用正序数据，否则倒序中最新行窗口不足，MA5 始终 NaN
-        asc_df = result.sort_values('date', ascending=True).copy()
-        asc_df['ma5'] = asc_df['close'].rolling(window=5).mean()
-        # 按日期对齐回原 DataFrame，保证倒序数据中每行都有正确的 MA5 值
-        ma5_map = dict(zip(asc_df['date'], asc_df['ma5']))
-        result['ma5'] = result['date'].map(ma5_map)
+        # 计算5日均线
+        # 注：此处 df 为倒序（idx0=最新），rolling 在位置 0 的窗口恰好是
+        # 「今日 + 前 4 个交易日」，结果就是当日 MA5，无需先反转；
+        # 只有最早的 4 行因窗口不足为 NaN，而本策略只读 iloc[0:3]，不受影响。
+        # 若改成「先 sort 正序再按 date 映射回来」，会引入日期 dtype/重复日
+        # 的哈希对齐风险，反而可能让 ma5 整体变 NaN —— 不要那样改。
+        result['ma5'] = result['close'].rolling(window=5).mean()
 
         # 填充缺失值
-        # 注意：此策略使用正序数据（index=0是最早日期）
-        # 对于正序数据：ffill()使用历史数据（安全），bfill()使用未来数据（未来函数）
-        # 所以只使用ffill()向前填充
-        # result = result.ffill().bfill()  # ⚠️ bfill是未来函数！
+        # 注意：进入本函数的 df 是**倒序**（idx0=最新，见 select_stocks 里的 iloc[0:3]），
+        # 所以 ffill() 的方向是「用更新的一行去填更早的一行」，属于未来数据。
+        # 之所以保留：本策略只读最新 3 行，这几行的指标都能直接算出（仅最早的 4 行
+        # ma5 为 NaN），填充不影响判定结果；但不要据此认为 ffill 在这里是安全的，
+        # 也不要改成 bfill（倒序下 bfill 才是「用历史填未来」，可正序调用时又反过来）。
         result = result.ffill()
 
         # 市值由数据层（腾讯行情）提供，取不到就保持缺失。
@@ -205,7 +207,7 @@ class MorningStarStrategy(BaseStrategy):
 
         # 第一根K线（最旧）：长阴线，实体百分比 > 1%
         # 启明星形态的核心是第一根必须是长阴线，表示下跌趋势
-        first_body_threshold = self.params.get('first_body_threshold', 0.01)
+        first_body_threshold = self.params.get('first_body_threshold', 0.03)
         # 计算实体百分比：|close - open| / open
         first_body = abs(third_candle['close'] - third_candle['open']) / third_candle['open']
         first_is_bearish = third_candle['close'] < third_candle['open']

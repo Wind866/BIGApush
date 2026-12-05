@@ -88,7 +88,7 @@ class GoldenTriangleStrategy(BaseStrategy):
         ]
         if self.params.get('ma60_rise_required', True):
             criteria.append(
-                f"6. 60日均线向上：选股日MA{self.params['super_long_period']} > 前一交易日MA{self.params['super_long_period']}"
+                f"8. 长期均线向上：选股日MA{self.params['super_long_period']} > 前一交易日MA{self.params['super_long_period']}"
             )
         return criteria
 

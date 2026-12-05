@@ -101,6 +101,7 @@ Web 管理界面：双击 `start.bat`（Windows）或 `python web_server.py`。
 | --- | --- |
 | 数据库 | SQLite，路径见 `config/database.yaml`，运行期文件不入库 |
 | 策略参数 | `config/strategy_params.yaml` / `strategy_weights.json` / `strategy_kelly_config.yaml` |
+| 策略口径 | 2026-12 与 KHunter 对齐策略层：启明星 MA5 修复、金三角 MA60 过滤、涨停回马枪选股日确认，详见 [策略口径变更](docs/README-full.md#策略口径变更2026-12-对齐-khunter) |
 | 依赖版本 | akshare 钉死 `==1.20.42`：上游改字段名会静默取到空数据，升级需同步改 workflow 的 pin 并跑 `verify-valuation.yml` 实测 |
 | 调度口径 | 任务按「行情时间戳里的日期」记档期，不按运行日期 |
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-19T08:14:12+08:00",
+  "updated_at": "2026-12-19T21:54:26+08:00",
   "records": [
     {
       "workflow": "evening-news.yml",
@@ -733,6 +733,12 @@
       "edition": "2026-12-19",
       "run_id": "50416433187",
       "ts": "2026-12-19 08:14:12"
+    },
+    {
+      "workflow": "evening-news.yml",
+      "edition": "2026-12-19",
+      "run_id": "50495532403",
+      "ts": "2026-12-19 21:54:26"
     }
   ]
 }

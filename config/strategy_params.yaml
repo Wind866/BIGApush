@@ -188,6 +188,12 @@ strategies:
         max: 60
         min: 10
         type: int
+      ma60_rise_required:
+        default: true
+        description: 是否要求超长期均线向上（选股日 > 前一交易日），过滤走平或下弯的假三角
+        display_name: 要求MA60向上
+        group: 均线参数
+        type: bool
       mid_period:
         default: 10
         description: 中期均线周期(MA10)
@@ -235,6 +241,7 @@ strategies:
       c_cross_min_volume_ratio: 1.1
       long_period: 20
       lookback_days: 30
+      ma60_rise_required: true
       mid_period: 10
       short_period: 5
       strategy_weight: 50
@@ -357,18 +364,10 @@ strategies:
     support_method: key_open
   LimitUpPullbackStrategy:
     color: '#ef4444'
-    description: 识别涨停后回调再次上涨的形态，通过涨停、回调、KDJ金叉、MACD金叉等条件的组合判断
+    description: 识别涨停后缩量回调、选股日放量再启动的形态（涨停 → 回调企稳 → 选股日涨幅/量能/站上MA5 三重确认）
     display_name: 涨停回马枪策略
     icon: 🔫
     param_details:
-      kdj_gold_cross_threshold:
-        default: 20
-        description: KDJ金叉阈值
-        display_name: KDJ金叉阈值
-        group: KDJ参数
-        max: 50
-        min: 10
-        type: int
       limit_up_lookback_days:
         default: 6
         description: 涨停回溯天数
@@ -385,14 +384,6 @@ strategies:
         max: 0.12
         min: 0.08
         type: float
-      macd_gold_cross_days:
-        default: 3
-        description: MACD金叉天数
-        display_name: MACD金叉天数
-        group: MACD参数
-        max: 5
-        min: 1
-        type: int
       pullback_days_max:
         default: 7
         description: 回调最大天数
@@ -425,6 +416,22 @@ strategies:
         max: 0.1
         min: 0.0
         type: float
+      selection_day_rise_threshold:
+        default: 0.02
+        description: 选股日（信号日）当天的最小涨幅，剔除回调后仍在阴跌的假启动
+        display_name: 选股日涨幅(%)
+        group: 选股日条件
+        max: 0.1
+        min: 0.0
+        type: float
+      selection_day_volume_ratio:
+        default: 1.5
+        description: 选股日成交量相对前一交易日的放大倍数
+        display_name: 选股日量能倍数
+        group: 选股日条件
+        max: 3.0
+        min: 1.0
+        type: float
       support_ratio:
         default: 0.95
         description: 支撑比例（不破涨停收盘价的此比例）
@@ -454,21 +461,19 @@ strategies:
       name: 涨停参数
     - description: 控制回调判断的参数
       name: 回调参数
-    - description: 控制KDJ指标的参数
-      name: KDJ参数
-    - description: 控制MACD指标的参数
-      name: MACD参数
+    - description: 控制选股日（信号日）确认条件的参数
+      name: 选股日条件
     - description: 控制成交量条件的参数
       name: 成交量参数
     params:
-      kdj_gold_cross_threshold: 20
       limit_up_lookback_days: 6
       limit_up_threshold: 0.095
-      macd_gold_cross_days: 3
       pullback_days_max: 9
       pullback_days_min: 1
       pullback_range_max: 0.15
       pullback_range_min: 0.0
+      selection_day_rise_threshold: 0.02
+      selection_day_volume_ratio: 1.5
       support_ratio: 0.95
       volume_ratio_threshold: 2.2
       volume_shrinkage_ratio: 0.5
@@ -683,6 +688,14 @@ strategies:
         max: 0.5
         min: 0.1
         type: float
+      third_candle_rise_pct:
+        default: 5
+        description: 第三根K线（长阳线）的最低涨幅，单位 %
+        display_name: 长阳线涨幅(%)
+        group: 形态参数
+        max: 20
+        min: 1
+        type: int
       volume_ratio:
         default: 1.5
         description: 第三根K线成交量与第二根K线的比例
@@ -701,6 +714,7 @@ strategies:
       long_candle_ratio: 0.5
       lookback_days: 3
       small_body_ratio: 0.3
+      third_candle_rise_pct: 5
       volume_ratio: 1.5
     support_method: ma20
   MultiGoldenCrossStrategy:

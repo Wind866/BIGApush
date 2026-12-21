@@ -2,6 +2,8 @@
 策略基类定义
 """
 from abc import ABC, abstractmethod
+import inspect
+
 import pandas as pd
 
 
@@ -80,8 +82,12 @@ class BaseStrategy(ABC):
             return True
 
         try:
-            latest_date = str(df.iloc[0]['date']).split()[0]
-            if latest_date < selection_date:
+            # ★ 统一成 YYYY-MM-DD：调用方可能传 datetime / ISO 字符串（含时间）
+            #   原实现直接比较 → '2026-10-20' < '2026-10-20 09:35:50' 恒真
+            #   ⇒ 全部股票被误判停牌 ⇒ 选股 0 只。
+            latest_date = str(df.iloc[0]['date']).split()[0][:10]
+            sel = str(selection_date).split()[0][:10]
+            if latest_date < sel:
                 return True
         except Exception:
             return True
@@ -152,6 +158,15 @@ class BaseStrategy(ABC):
         :param selection_date: 选股日期（YYYY-MM-DD格式），如果为None则使用今天
         :return: 选股信号列表
         """
+        # 统一规范化排序：策略内部（_is_suspended/_near_run/_check_low_env/状态机）均假设
+        # "倒序、最新在前"（idx0=最新）。
+        # 现状：main.py 经 db_manager.read_stocks_batch（ORDER BY date DESC）与
+        # strategy_registry 的旁路调用传入的也都是倒序，故此处对现有调用方是 no-op；
+        # 保留它是为了兜住「外部把 run_selection / select_stocks 当公共 API 用、
+        # 传了升序」的情况 —— 那时 idx0 会变成最早一天，停牌判定与"向前查找"全部反过来。
+        if len(df) >= 2 and str(df['date'].iloc[0]) < str(df['date'].iloc[-1]):
+            df = df.iloc[::-1].reset_index(drop=True)
+
         if not self._validate_data(df):
             return []
 
@@ -178,20 +193,37 @@ class BaseStrategy(ABC):
                     if hasattr(self, '_get_previous_date_with_kline_data'):
                         selection_date = self._get_previous_date_with_kline_data(selection_date)
 
-        return self.select_stocks(df, stock_name)
+        # 透传 selection_date 给选股核心：仅当子类的 select_stocks 声明了该参数，
+        # 避免破坏未使用 selection_date 的其他策略。个别策略据此按 selection_date
+        # 取数，不再依赖"DataFrame 降序首行即选股日"的隐式假设。
+        # 注意：try 只包住「取签名」这一步。若连调用一起包，子类内部抛出的
+        # TypeError 会被吞掉并导致策略被重跑一遍（kwargs 版失败 → 无 kwargs 版），
+        # 既掩盖真实异常，又让单只股票耗时翻倍。
+        select_kwargs = {}
+        try:
+            sig_params = inspect.signature(self.select_stocks).parameters
+            if 'selection_date' in sig_params:
+                select_kwargs['selection_date'] = selection_date
+            if 'stock_code' in sig_params:
+                select_kwargs['stock_code'] = stock_code
+        except (ValueError, TypeError):
+            select_kwargs = {}
+
+        return self.select_stocks(df, stock_name, **select_kwargs)
     
-    def analyze_stock(self, stock_code, stock_name, df):
+    def analyze_stock(self, stock_code, stock_name, df, selection_date=None):
         """
         分析单只股票 - 专注于流程处理
         
         :param stock_code: 股票代码
         :param stock_name: 股票名称
         :param df: 股票数据DataFrame
+        :param selection_date: 选股日期，用于当日K线检查（退市/停牌过滤）
         :return: 标准化的选股结果或None
         """
         try:
-            # 使用标准化的选股执行过程
-            signals = self.execute_selection(df, stock_code, stock_name)
+            # 使用标准化的选股执行过程，传入 selection_date 以启用当日K线检查
+            signals = self.execute_selection(df, stock_code, stock_name, selection_date=selection_date)
             
             # 结果过滤和标准化
             if signals:

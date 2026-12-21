@@ -25,7 +25,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from strategy.base_strategy import BaseStrategy
-from utils.technical import calculate_daily_return
 from utils.market_cap import to_yi  # 市值统一口径：元 → 亿元，未知返回 None
 
 
@@ -40,6 +39,7 @@ class MorningStarStrategy(BaseStrategy):
             'long_candle_ratio': 0.5,   # 第三根K线实体与第一根K线实体的最小比例（已弃用）
             'volume_ratio': 1.5,        # 第三根K线成交量与第二根K线的比例
             'first_body_threshold': 0.03,# 第一根K线（长阴线）实体最小百分比（3%）
+            'third_candle_rise_pct': 5,  # 第三根K线（长阳线）最低涨幅百分比（%）
         }
 
         # 合并用户参数
@@ -61,17 +61,39 @@ class MorningStarStrategy(BaseStrategy):
         # 计算K线方向（1=阳线，-1=阴线）
         result['candle_direction'] = (result['close'] > result['open']).astype(int) * 2 - 1
 
-        # 计算成交量比例
-        result['volume_ratio'] = result['volume'] / result['volume'].shift(1)
+        # 成交量比例与 5 日均线
+        #
+        # ⚠️ rolling 和 shift 都是「向后看」的算子：位置 i 的窗口是 [i-k+1, i]。
+        # 本策略的数据是倒序（idx0=最新，见 select_stocks 里的 iloc[0:3]），
+        # 在倒序上直接算，位置 0 前面没有数据，结果必然是 NaN：
+        #   - ma5 为 NaN  → _is_morning_star_pattern 里 pd.isna(ma5) 恒真
+        #     → 「收盘价突破 5 日线」永不成立 → 该策略永远不出信号；
+        #   - volume_ratio 为 NaN → 信号里的量比显示为 nan。
+        # 故先按时间正序计算，再按位置翻回，保持返回顺序与入参一致。
+        # 用 to_numpy() 赋值而非带索引的 Series：倒序视图的索引标签也是反的，
+        # 直接赋值会按标签对齐而错位。
+        descending = True
+        if len(result) >= 2:
+            try:
+                descending = str(result['date'].iloc[0]) >= str(result['date'].iloc[-1])
+            except (KeyError, IndexError):
+                descending = True
 
-        # 计算5日均线
-        result['ma5'] = result['close'].rolling(window=5).mean()
+        if descending:
+            chron_close = result['close'].iloc[::-1]
+            chron_volume = result['volume'].iloc[::-1]
+            result['ma5'] = chron_close.rolling(window=5).mean().iloc[::-1].to_numpy()
+            result['volume_ratio'] = (chron_volume / chron_volume.shift(1)).iloc[::-1].to_numpy()
+        else:
+            result['ma5'] = result['close'].rolling(window=5).mean().to_numpy()
+            result['volume_ratio'] = (result['volume'] / result['volume'].shift(1)).to_numpy()
 
         # 填充缺失值
-        # 注意：此策略使用正序数据（index=0是最早日期）
-        # 对于正序数据：ffill()使用历史数据（安全），bfill()使用未来数据（未来函数）
-        # 所以只使用ffill()向前填充
-        # result = result.ffill().bfill()  # ⚠️ bfill是未来函数！
+        # 注意：进入本函数的 df 是**倒序**（idx0=最新，见 select_stocks 里的 iloc[0:3]），
+        # 所以 ffill() 的方向是「用更新的一行去填更早的一行」，属于未来数据。
+        # 之所以保留：本策略只读最新 3 行，而这几行的指标都能直接算出（NaN 只出现在
+        # 最早的 4 行，即尾部），填充不影响判定结果；但不要据此认为 ffill 在这里是安全的，
+        # 也不要改成 bfill（倒序下 bfill 才是「用历史填未来」，可正序调用时又反过来）。
         result = result.ffill()
 
         # 市值由数据层（腾讯行情）提供，取不到就保持缺失。
@@ -97,7 +119,8 @@ class MorningStarStrategy(BaseStrategy):
 
         # 条件3：第三根K线（长阳线）
         volume_ratio = self.params['volume_ratio']
-        criteria.append(f"3. 第三根K线（长阳线）：收盘价 > 开盘价，涨幅 > 5%，收盘价突破5日均线，成交量 >= 第二根K线成交量的{volume_ratio:.1f}倍，表示反转上升")
+        rise_pct = self.params.get('third_candle_rise_pct', 5)
+        criteria.append(f"3. 第三根K线（长阳线）：收盘价 > 开盘价，涨幅 > {rise_pct}%，收盘价突破5日均线，成交量 >= 第二根K线成交量的{volume_ratio:.1f}倍，表示反转上升")
 
         return criteria
 
@@ -133,10 +156,11 @@ class MorningStarStrategy(BaseStrategy):
         second_candle = df.iloc[1]     # 第二根K线
         third_candle = df.iloc[2]      # 第一根K线（最旧/阴线）
 
-        # 快速检查：第三根K线涨幅是否 > 5%
+        # 快速检查：第三根K线涨幅是否达到阈值
         # 只做快速过滤，详细条件在 _is_morning_star_pattern 中逐条验证
+        rise_pct = self.params.get('third_candle_rise_pct', 5)
         third_candle_change = (first_candle['close'] - first_candle['open']) / first_candle['open'] * 100
-        if third_candle_change <= 5:
+        if third_candle_change <= rise_pct:
             return []
 
         # 检查是否满足启明星形态
@@ -185,9 +209,10 @@ class MorningStarStrategy(BaseStrategy):
         if not third_is_bullish:
             return False
 
-        # 第三根阳线涨幅 > 5%
+        # 第三根阳线涨幅达到阈值
+        rise_pct = self.params.get('third_candle_rise_pct', 5)
         third_candle_change = (first_candle['close'] - first_candle['open']) / first_candle['open'] * 100
-        if third_candle_change <= 5:
+        if third_candle_change <= rise_pct:
             return False
 
         # 第三根K线必须突破5日均线
@@ -197,7 +222,7 @@ class MorningStarStrategy(BaseStrategy):
 
         # 第一根K线（最旧）：长阴线，实体百分比 > 1%
         # 启明星形态的核心是第一根必须是长阴线，表示下跌趋势
-        first_body_threshold = self.params.get('first_body_threshold', 0.01)
+        first_body_threshold = self.params.get('first_body_threshold', 0.03)
         # 计算实体百分比：|close - open| / open
         first_body = abs(third_candle['close'] - third_candle['open']) / third_candle['open']
         first_is_bearish = third_candle['close'] < third_candle['open']
